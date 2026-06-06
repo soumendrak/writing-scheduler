@@ -186,6 +186,10 @@ header h1 { font-size: 1.2rem; color: var(--accent); }
     <div class="calendar-grid" id="calendarGrid"></div>
   </div>
   <div class="sidebar" id="sidebar">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input id="tagFilter" placeholder="Filter by tag..." style="flex:1;background:var(--bg);border:1px solid var(--text-muted);color:var(--text);padding:6px 10px;border-radius:6px;font-size:0.8rem;outline:none" oninput="renderSidebar()">
+      <span id="tagFilterClear" style="display:none;cursor:pointer;color:var(--text-muted);font-size:0.8rem" onclick="document.getElementById('tagFilter').value='';renderSidebar()">✕</span>
+    </div>
     <h3>📝 Unscheduled Notes</h3>
     <div class="note-list" id="unscheduledList">
       <div class="empty-state">No unscheduled notes. Create one or drag to remove from calendar.</div>
@@ -203,6 +207,7 @@ header h1 { font-size: 1.2rem; color: var(--accent); }
     <h3 id="modalTitle">New Note</h3>
     <input id="noteTitle" placeholder="Note title">
     <textarea id="noteDesc" placeholder="Description (optional)" rows="3"></textarea>
+    <input id="noteTags" placeholder="Tags: comma-separated (e.g. react, tutorial, draft)" style="font-size:0.8rem">
     <input id="noteLink" placeholder="GitHub commit URL (optional)" type="url">
     <div style="display:flex;gap:10px;align-items:center">
       <label style="font-size:0.8rem;color:var(--text-muted)">Status:</label>
@@ -336,7 +341,14 @@ function selectDay(dateStr) {
 }
 
 function renderSidebar() {
-  const unscheduled = getUnscheduledNotes();
+  const filterTag = (document.getElementById('tagFilter').value || '').trim().toLowerCase();
+  const clearBtn = document.getElementById('tagFilterClear');
+  if (clearBtn) clearBtn.style.display = filterTag ? 'inline' : 'none';
+
+  let unscheduled = getUnscheduledNotes();
+  if (filterTag) {
+    unscheduled = unscheduled.filter(n => n.tags && n.tags.some(t => t.toLowerCase().includes(filterTag)));
+  }
   const ul = document.getElementById('unscheduledList');
 
   if (unscheduled.length === 0) {
@@ -347,11 +359,14 @@ function renderSidebar() {
 
   const sdn = document.getElementById('selectedDayNotes');
   if (selectedDay) {
-    const dayNotes = getNotesForDay(
+    let dayNotes = getNotesForDay(
       parseInt(selectedDay.split('-')[0]),
       parseInt(selectedDay.split('-')[1]) - 1,
       parseInt(selectedDay.split('-')[2])
     );
+    if (filterTag) {
+      dayNotes = dayNotes.filter(n => n.tags && n.tags.some(t => t.toLowerCase().includes(filterTag)));
+    }
     if (dayNotes.length === 0) {
       sdn.innerHTML = `<div class="empty-state">No notes for ${selectedDay}. Drop a note here or create one.</div>`;
     } else {
@@ -367,6 +382,9 @@ function renderNoteCard(note) {
     ? '<span class="badge badge-published">published</span>'
     : '<span class="badge badge-draft">draft</span>';
   const linkHtml = note.link ? ` <a href="${escapeHtml(note.link)}" target="_blank" onclick="event.stopPropagation()" style="color:var(--blue)">🔗</a>` : '';
+  const tagHtml = (note.tags && note.tags.length)
+    ? '<div style="margin-top:4px">' + note.tags.map(t => `<span class="tag-badge" style="display:inline-block;padding:1px 7px;border-radius:8px;font-size:0.6rem;font-weight:600;margin-right:4px;background:${tagColor(t)};color:#000">${escapeHtml(t)}</span>`).join('') + '</div>'
+    : '';
   return `<div class="note-card" draggable="true" 
     ondragstart="dragStart(event, '${note.id}')" 
     ondragend="dragEnd(event)" 
@@ -374,7 +392,21 @@ function renderNoteCard(note) {
     data-id="${note.id}">
     <div class="note-title">${escapeHtml(note.title)}${linkHtml}</div>
     <div class="note-meta">${statusBadge} ${note.date || 'unscheduled'}</div>
+    ${tagHtml}
   </div>`;
+}
+
+const TAG_COLORS = ['#ff6b35','#4fc3f7','#ba68c8','#4caf50','#eab308','#ef4444','#3b82f6','#ec4899','#14b8a6','#f97316','#a855f7','#22d3ee'];
+function tagColor(tag) {
+  let hash = 0;
+  for (let i = 0; i < tag.length; i++) { hash = tag.charCodeAt(i) + ((hash << 5) - hash); }
+  return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
+}
+
+function getAllTags() {
+  const tags = new Set();
+  notes.forEach(n => { if (n.tags) n.tags.forEach(t => tags.add(t)); });
+  return [...tags].sort();
 }
 
 function dragStart(e, noteId) {
@@ -411,6 +443,7 @@ function openNoteEditor(noteId) {
     document.getElementById('modalTitle').textContent = 'Edit Note';
     document.getElementById('noteTitle').value = note.title;
     document.getElementById('noteDesc').value = note.desc || '';
+    document.getElementById('noteTags').value = (note.tags || []).join(', ');
     document.getElementById('noteLink').value = note.link || '';
     document.getElementById('noteStatus').value = note.status;
     document.getElementById('btnDelete').style.display = 'inline-block';
@@ -418,6 +451,7 @@ function openNoteEditor(noteId) {
     document.getElementById('modalTitle').textContent = 'New Note';
     document.getElementById('noteTitle').value = '';
     document.getElementById('noteDesc').value = '';
+    document.getElementById('noteTags').value = '';
     document.getElementById('noteLink').value = '';
     document.getElementById('noteStatus').value = 'draft';
     document.getElementById('btnDelete').style.display = 'none';
@@ -434,6 +468,8 @@ function saveNote() {
   const title = document.getElementById('noteTitle').value.trim();
   if (!title) return;
   const desc = document.getElementById('noteDesc').value.trim();
+  const tagsRaw = document.getElementById('noteTags').value.trim();
+  const tags = tagsRaw ? tagsRaw.split(/,\s*/).filter(t => t.trim()) : [];
   const link = document.getElementById('noteLink').value.trim();
   const status = document.getElementById('noteStatus').value;
 
@@ -442,13 +478,14 @@ function saveNote() {
     if (note) {
       note.title = title;
       note.desc = desc;
+      note.tags = tags;
       note.link = link;
       note.status = status;
     }
   } else {
     notes.push({
       id: generateId(),
-      title, desc, link, status,
+      title, desc, tags, link, status,
       date: selectedDay || null,
       createdAt: new Date().toISOString()
     });
